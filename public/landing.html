@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>SONIX ADDONS | Live TV for Stremio</title>
+<title>SONIX VIDEO | Live TV for Stremio</title>
 <link rel="icon" type="image/png" href="/sonix-logo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -311,7 +311,7 @@ footer p{margin:0 0 8px;max-width:68ch}
 
 <header class="top">
   <div class="wrap">
-    <a class="logo" href="#" aria-label="SONIX ADDONS home">
+    <a class="logo" href="#" aria-label="SONIX VIDEO home">
       <svg class="mike" width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
         <defs>
           <linearGradient id="sonixNavGrad" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
@@ -322,11 +322,11 @@ footer p{margin:0 0 8px;max-width:68ch}
         <circle cx="16" cy="16" r="14" stroke="url(#sonixNavGrad)" stroke-width="3.2"/>
         <path d="M12.5 11.8a5.6 5.6 0 0 1 0 8.4M16.2 9.2a9.2 9.2 0 0 1 0 13.6" stroke="url(#sonixNavGrad)" stroke-width="2.4" stroke-linecap="round"/>
       </svg>
-      SONIX ADDONS
+      SONIX VIDEO
     </a>
     <nav>
       <span class="ver" id="ver" title="Addon version">v…</span>
-      <a class="ghost" href="https://github.com/kyanik010/Sonix-addons" target="_blank" rel="noopener noreferrer">
+      <a class="ghost" href="https://github.com/kyanik010/SONIX-VIDEO-addons" target="_blank" rel="noopener noreferrer">
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.42-2.7 5.4-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5z"/></svg>
         <span>GitHub</span>
       </a>
@@ -339,9 +339,9 @@ footer p{margin:0 0 8px;max-width:68ch}
 
 <main>
   <div class="wrap">
-    <section class="sonix-brand-hero" aria-label="SONIX ADDONS Premium">
-      <img class="sonix-logo-img" src="/sonix-logo.png" alt="SONIX ADDONS" width="1280" height="718">
-      <h1 class="sonix-brand-title">SONIX ADDONS</h1>
+    <section class="sonix-brand-hero" aria-label="SONIX VIDEO Premium">
+      <img class="sonix-logo-img" src="/sonix-logo.png" alt="SONIX VIDEO" width="1280" height="718">
+      <h1 class="sonix-brand-title">SONIX VIDEO</h1>
       <a class="sonix-sub-link" href="https://store1-gules.vercel.app/" target="_blank" rel="noopener noreferrer" dir="rtl" lang="ar">
         للاشتراك في الخطة بريميوم اضغط هنا
       </a>
@@ -357,13 +357,13 @@ footer p{margin:0 0 8px;max-width:68ch}
       <div>
         <div class="onair"><i></i>15 countries on air</div>
         <h2>Live TV channels, sorted by country, inside Stremio.</h2>
-        <p>Pick the countries you want and install. Channels come from Vavoo. Without a MediaFlow or EasyProxy the stream token lasts 30–60 minutes, so reload the channel if it stops.</p>
+        <p>Pick the countries you want and install. SONIX VIDEO includes a built-in No-Freeze HLS proxy with automatic session renewal, plus optional external MediaFlow or EasyProxy support.</p>
         <div class="hero-actions">
           <a class="btn" href="#countries">
             Choose countries
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
           </a>
-          <a class="btn sec" href="https://github.com/kyanik010/Sonix-addons" target="_blank" rel="noopener noreferrer">Source on GitHub</a>
+          <a class="btn sec" href="https://github.com/kyanik010/SONIX-VIDEO-addons" target="_blank" rel="noopener noreferrer">Source on GitHub</a>
         </div>
       </div>
       <div class="globe-box" id="globeBox" aria-label="Globe showing the selected countries" role="img">
@@ -435,7 +435,7 @@ footer p{margin:0 0 8px;max-width:68ch}
             </div>
           </div>
           <div class="legend">
-            <div class="lg"><i style="background:var(--brand)"></i><div><b>Clean</b> is the link resolved through the Vavoo API. It's the default when no proxy is set.</div></div>
+            <div class="lg"><i style="background:var(--brand)"></i><div><b>No-Freeze &amp; Clean</b> are enabled by default when no external proxy is set, using the built-in auto-renewing HLS proxy plus direct fallback links.</div></div>
             <div class="lg"><i style="background:var(--easy)"></i><div><b>Proxied</b> streams go through your MediaFlow or EasyProxy, using the URL and optional password above.</div></div>
           </div>
         </article>
@@ -483,8 +483,8 @@ footer p{margin:0 0 8px;max-width:68ch}
       <p>Channels are not generated or hosted by this project. They come from automated scraping of public third-party sources, so outages, geo restrictions or wrong names can happen. Check your local laws and the terms of the platforms involved.</p>
     </div>
     <div>
-      <h4>SONIX ADDONS</h4>
-      <p>Live TV addon for Stremio with country catalogs and stream resolution. Need uninterrupted access and premium support? Visit the <a href="https://store1-gules.vercel.app/" target="_blank" rel="noopener noreferrer">SONIX Store</a>.</p>
+      <h4>SONIX VIDEO</h4>
+      <p>Independent live TV video addon for Stremio with country catalogs and stream resolution. Need uninterrupted access and premium support? Visit the <a href="https://store1-gules.vercel.app/" target="_blank" rel="noopener noreferrer">SONIX Store</a>.</p>
     </div>
   </div>
 </footer>
@@ -517,11 +517,11 @@ footer p{margin:0 0 8px;max-width:68ch}
 
   // ---------- theme ----------
   const root = document.documentElement;
-  try { const t = localStorage.getItem('tvvoo-theme'); if (t) root.dataset.theme = t; } catch(e){}
+  try { const t = localStorage.getItem('sonix-video-theme'); if (t) root.dataset.theme = t; } catch(e){}
   $('themeBtn').addEventListener('click', () => {
     const dark = getComputedStyle(root).colorScheme.includes('dark');
     root.dataset.theme = dark ? 'light' : 'dark';
-    try { localStorage.setItem('tvvoo-theme', root.dataset.theme); } catch(e){}
+    try { localStorage.setItem('sonix-video-theme', root.dataset.theme); } catch(e){}
     window.dispatchEvent(new Event('themechange'));
   });
 

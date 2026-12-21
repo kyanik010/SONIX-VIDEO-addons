@@ -1,114 +1,111 @@
-# TvVoo — ElfHosted 📺⚡
+# SONIX VIDEO
 
-Install [Link](https://tvvoo.hayd.uk/)
- 
-Or grab a [managed TvVoo instance via ElfHosted](https://store.elfhosted.com/product/tvvoo/?utm_source=github&utm_medium=readme&utm_campaign=tvvoo-readme), bundled with MediaflowProxy to avoid freezes and token expiration.
+Independent Stremio live TV video addon (`org.stremio.sonix.video`) with country catalogs, metadata, EPG support (Italy), and a built-in auto-renewing HLS proxy (`No-Freeze`).
 
-## ⚠️ IMPORTANT DISCLAIMER
+Repository: `https://github.com/kyanik010/SONIX-VIDEO-addons` (branch: `main`)
 
+> **Strict Separation Notice:** SONIX VIDEO is completely independent from the separate SONIX AUDIO addon (`kyanik010/Sonix-addons`, branch `Sonix-only-audio`). It uses its own manifest ID (`org.stremio.sonix.video`), catalog/item prefix (`snxvid_`), and deployment target (`sonix-video-docker`). It rejects legacy/audio addon IDs.
 
-CHANNELS ARE NOT GENERATED OR HOSTED BY THIS PROJECT.  They are the result of automated scraping from public third‑party sources. The author is not responsible for outages, blocks, geo restrictions, wrong names/links, or any use of this software. Bandwidth usage depends solely on your own Internet connection and provider.
-After 30-60 min the channel could freeze due to the token expiration, reload the channels to solve.
+## Features
+
+- Independent Stremio manifest (`org.stremio.sonix.video`, resource types: `tv`, `catalog`, `meta`, `stream`).
+- 15 country catalogs with search, fuzzy matching (Levenshtein), pagination (`skip`), and genre filters.
+- Deduplicated channel entries grouped by normalized channel name.
+- Built-in `No-Freeze` HLS proxy with:
+  - Master and variant playlist rewriting
+  - `#EXT-X-KEY`, `#EXT-X-MAP`, and segment proxying with query parameter preservation
+  - Per-session cookie/header isolation and safe redirect handling
+  - Automatic session renewal on token expiry (bounded retries)
+- Optional external MediaFlow / EasyProxy support via configuration path (`cfg-...`).
+- EPG guide support for Italy (configurable via `EPG_URL` or disabled via `VAVOO_DISABLE_EPG=1`).
+- Graceful shutdown on `SIGTERM` and `SIGINT`, plus `/health` endpoint.
 
 ## Supported Countries
 
-**Countries:**
-Italy ,United Kingdom, France, Germany, Portugal, Spain, Albania, Turkey, Netherlands, Arabic, Balkans, Russia, Romania, Poland, Bulgaria
+Italy, United Kingdom, France, Germany, Portugal, Spain, Albania, Turkey, Netherlands, Arabia, Balkans, Russia, Romania, Poland, Bulgaria.
 
-## Channel List & Contributions
+## Disclaimer
 
-The static channel list is located at:
+Channels are not generated or hosted by this project; they are resolved dynamically from public third-party sources. Availability, geo-restrictions, and latency depend on those upstream services and the viewer's network.
 
-`https://github.com/qwertyuiop8899/tvvoo/blob/main/src/channels/lists.json`
+## Requirements
 
-This file contains all non-Italy channels with their name, country, logo, and category. Italy channels/categories/logos are handled separately via M3U.
+- Node.js `>= 20`
+- npm (with `package-lock.json` kept in sync for reproducible `npm ci`)
 
-**Want to help?**
-- You can submit a pull request to improve logos or categories in `src/channels/lists.json`.
-- Contributions for new logos, better categories, or additional countries are welcome.
-
-## Usage
-
-1. Open the landing page or deploy the server.
-2. Select countries and copy the manifest URL or use the Install button.
-3. Add a MediaflowProxy instance to smooth your experience and avoid freeze
-
-## Manifest URL
-
-Manifest URLs are generated dynamically based on selected countries and header toggle.
-
-## Fallback
-
-If the link does not open the app, copy and paste the Manifest URL into Stremio.
-
-
-## Installation 🧩
-
-1) Install from the public link
-
-2) Huggingface, add new space with this Dockerfile
-```dockerfile
-FROM qwertyuiop8899/selfstream:warpdevelop
-
-# HuggingFace: 7860 | Koyeb: 8000 | Render: 10000
-# Override PORT via platform env vars if needed
-ENV PORT=7860
-EXPOSE 7860
-
-CMD ["node", "dist/addon.js"]
-2) Run locally
-```
-
+## Local Build & Run
 
 ```bash
-npm install
+npm ci
+npm run typecheck
 npm run build
 PORT=7019 npm start
 ```
 
-Open in Stremio: `http://localhost:7019/manifest.json`
+Open in Stremio:
 
-2) Select countries (optional)
+- Manifest: `http://localhost:7019/manifest.json`
+- Country filter example: `http://localhost:7019/cfg-it-uk-fr/manifest.json`
+- Exclude example: `http://localhost:7019/cfg-it-uk-fr-ex-de-pt/manifest.json`
+- Query example: `http://localhost:7019/manifest.json?include=it,uk&exclude=de`
+- Landing / configure UI: `http://localhost:7019/configure`
 
-- Safe path: `http://localhost:7019/cfg-it-uk-fr/manifest.json`
-- Exclusions: `http://localhost:7019/cfg-it-uk-fr-ex-de-pt/manifest.json`
-- Query variant: `http://localhost:7019/manifest.json?include=it,uk&exclude=de`
+## Testing
 
-3) Configure from the gear
+```bash
+npm test
+```
 
-Stremio shows the “Configure” gear. It opens the `/configure` landing where you can quickly build and copy the manifest URL (with flag selection and a “Copy” button).
+Tests verify:
+- Request header sanitization and `behaviorHints`
+- HLS proxy rewriting (`Master -> Variant`, `#EXT-X-KEY`, `#EXT-X-MAP`, segments, cookies, redirects)
+- Session renewal on HTTP 401 and bounded retries
+- Cross-user and cross-origin cookie/header isolation
+- Manifest identity, catalog/meta/stream endpoints, and strict audio ID rejection
+- SSRF/URL validation and security hardening
 
-## Main routes 🔗
+## Docker
 
-- Manifests
-	- `GET /manifest.json`
-	- `GET /:cfg/manifest.json` (path style: `include=it,uk&exclude=de`)
-	- `GET /cfg-:cfg/manifest.json` (safe path: `cfg-it-uk[-ex-de]`)
-	- `GET /configure/:cfg/manifest.json` (compatibility)
-- Catalog/Stream (also available with cfg prefixes)
-	- `GET /catalog/...` • `GET /stream/...`
-- Configure (landing)
-	- `GET /configure`
-	- `GET /:cfg/configure` • `GET /configure/:cfg` (redirect to `/configure?cfg=...`)
-	- `GET /cfg-:cfg/configure`
-- Diagnostics
-	- `GET /health` • `GET /debug/ip` • `GET /debug/resolve?name=...&url=...` • `GET /cache/status`
+Build and run with the included multi-stage `Dockerfile`:
 
-## Technical notes 🛠️
+```bash
+docker build -t sonix-video .
+docker run -p 5000:5000 -e PORT=5000 sonix-video
+```
 
-- Minimal IP forwarding; the signature (`addonSig`) is decoded/rewritten to prioritize the viewer IP
-- Catalog cache on disk with daily refresh at 02:00 Europe/Rome
-- Logos updated from GitHub (tv-logo) and enriched via M3U
-- Useful environment variables:
-	- `VAVOO_DEBUG=1` enable HTTP logs
-	- `VAVOO_LOG_SIG_FULL=1` log full signature (avoid in production)
-	- `VAVOO_BOOT_REFRESH=0` skip refresh at boot
+The container listens on `0.0.0.0:${PORT}` (default `5000`), runs as the non-root `node` user, uses `npm ci`, and includes a `HEALTHCHECK` against `/health`.
 
-## Deploy 🚀
+## Environment Variables
 
-- Node: project is self-contained (`Procfile` present). Run `npm run build` then `npm start`.
-- Docker: use the `Dockerfile` in this folder to build and publish quickly.
+| Variable | Description | Default |
+| --- | --- | --- |
+| `PORT` | HTTP listen port | `7019` (`5000` in Docker) |
+| `PUBLIC_URL` / `BASE_URL` | Optional public base URL for generated manifest/proxy links | Detected from request headers |
+| `VAVOO_DEBUG` | Enable verbose debug logs (`0` to disable) | enabled |
+| `VAVOO_BOOT_REFRESH` | Refresh catalogs on startup (`0` to disable) | `1` |
+| `VAVOO_SCHEDULE_REFRESH` | Daily catalog refresh at 02:00 Europe/Rome (`0` to disable) | `1` |
+| `VAVOO_DISABLE_EPG` | Disable XMLTV EPG fetching (`1` to disable) | `0` |
+| `EPG_URL` | Optional custom XMLTV EPG feed URL | built-in default |
+| `PROXY_ENABLED` | Enable global external proxy (`1`/`true`) | `false` |
+| `PROXY_BASE_URL` | External proxy base URL (when `PROXY_ENABLED=1`) | empty |
+| `PROXY_PASSWORD` | External proxy password (keep in secrets, never commit) | empty |
 
-## License & responsibility 📜
+## BeamUp Deployment
 
-This software is provided “as is”, without warranties. The author is not responsible for usage, third‑party content, blocks, or channel errors. Always check your local laws and the terms of the involved platforms.
+Configured target in `beamup.json`:
+- Project name: `sonix-video-docker`
+- Host: `a.baby-beamup.club`
+
+Automatic deployment in `.github/workflows/beamup.yaml` is intentionally **locked (`if: false`)** until the dedicated video BeamUp project, host, and `SSH_PRIVATE_KEY` secret are confirmed separate from SONIX AUDIO.
+
+## Main Endpoints
+
+- `GET /manifest.json`, `GET /cfg-:cfg/manifest.json`, `GET /:cfg/manifest.json`
+- `GET /catalog/tv/:id.json`
+- `GET /meta/tv/:id.json`
+- `GET /stream/tv/:id.json`
+- `GET /live/manifest.m3u8?url=...`
+- `GET /live/proxy/:sid/:rid/:file`
+- `GET /configure`
+- `GET /health`
+- `GET /cache/status`, `GET /epg/status`, `GET /epg/lookup?name=...`

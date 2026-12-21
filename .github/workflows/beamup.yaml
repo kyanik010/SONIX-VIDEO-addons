@@ -1,42 +1,74 @@
-name: Deploy SONIX VIDEO to BeamUp
+name: SONIX VIDEO CI and BeamUp
+
 on:
   push:
-    branches: [ sonix-rebrand ]
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   verify:
-    name: Verify video addon build and tests (no deployment)
+    name: Verify SONIX VIDEO (typecheck, build, tests, Docker)
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout main
         uses: actions/checkout@v4
-        with:
-          ref: sonix-rebrand
-      - name: Set up Node.js
+
+      - name: Set up Node.js 20
         uses: actions/setup-node@v4
         with:
           node-version: "20"
           cache: npm
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
-      - name: TypeScript build
+
+      - name: Install dependencies cleanly
+        run: npm ci --no-audit --no-fund
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Build project
         run: npm run build
-      - name: Node/Express tests
+
+      - name: Run unit and integration tests
         run: npm test
 
+      - name: Check for committed secrets or env files
+        run: |
+          if git ls-files | grep -Eq '(^|/)\.env($|\.)' && ! git ls-files | grep -Eq '(^|/)\.env\.example$'; then
+            echo "ERROR: .env file tracked in repository"
+            exit 1
+          fi
+          if git ls-files | grep -Eq '\.(pem|key)$'; then
+            echo "ERROR: private key file tracked in repository"
+            exit 1
+          fi
+
+      - name: Verify Docker build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: sonix-video:ci
+
   deploy:
-    # Safety lock: this branch still points at the shared audio project
-    # BeamUp project. Do not deploy video over the live audio addon.
-    # Re-enable only after a distinct video BeamUp project is provisioned
-    # and its projectName/host/secrets are explicitly verified.
+    name: Deploy SONIX VIDEO to BeamUp
+    needs: verify
+    # Safety lock: keep disabled until the dedicated BeamUp project
+    # ("sonix-video-docker"), host ("a.baby-beamup.club"), and SSH_PRIVATE_KEY
+    # secret are independently verified as isolated from SONIX AUDIO.
     if: false
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout main
         uses: actions/checkout@v4
         with:
-          ref: sonix-rebrand
+          ref: main
           fetch-depth: 0
 
       - name: Deploy to BeamUp

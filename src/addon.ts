@@ -104,8 +104,8 @@ const VAVOO_API_UA = 'okhttp/4.11.0';
 const VAVOO_PING_UA = 'electron-fetch/1.0 electron (+https://github.com/arantes555/electron-fetch)';
 const VAVOO_RESOLVE_UA = 'MediaHubMX/2';
 const VAVOO_TS_UA = 'VAVOO/2.6';
-// Absolute fallback artwork used across poster/logo/background to avoid relative paths not supported by clients
-const TVVOO_FALLBACK_ABS = 'https://raw.githubusercontent.com/qwertyuiop8899/tvvoo/refs/heads/main/public/tvvoo.png';
+// Local fallback artwork path served by this addon (no external TvVoo repo dependency)
+const FALLBACK_LOGO_PATH = '/sonix-logo.png';
 const PLACEHOLD_BG = '12052b';
 const PLACEHOLD_FG = '00FFD1';
 const PLACEHOLD_FONT = 'montserrat';
@@ -241,7 +241,7 @@ function deriveLandscapeFromPortrait(url?: string): string | undefined {
 }
 
 function formatPlaceholderText(name: string, multiline = false): string {
-    const cleaned = cleanupChannelName(name || 'TVVOO').replace(/\s+/g, ' ').trim().toUpperCase() || 'TVVOO';
+    const cleaned = cleanupChannelName(name || 'SONIX VIDEO').replace(/\s+/g, ' ').trim().toUpperCase() || 'SONIX VIDEO';
     return multiline ? cleaned.split(' ').join('\\n') : cleaned;
 }
 
@@ -797,8 +797,46 @@ export function buildCleanBehaviorHints(hdrs?: Record<string, string> | null): {
 
 function redactLogUrl(rawUrl: string): string {
     return String(rawUrl || '')
-        .replace(/([?&](?:api_password|password|token|sig|vavoo_auth|auth)=)[^&#\s]+/gi, '$1***')
+        .replace(/([?&](?:api_password|password|psw|token|access_token|jwt|sig|signature|vavoo_auth|auth|key|secret|session|cookie)=)[^&#\s]+/gi, '$1***')
         .replace(/((?:^|[/-])(?:mfu|mfp)_)[^/-]+/gi, '$1***');
+}
+
+const ALLOWED_VAVOO_HOSTS = ['vavoo.to', 'voltop.net', 'vavoo.net', 'kool.to', 'kool.ws', 'geil.to'];
+
+export function isAllowedVavooUrl(rawUrl: string): boolean {
+    if (!rawUrl || typeof rawUrl !== 'string') return false;
+    try {
+        const u = new URL(rawUrl.trim());
+        if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+        const host = u.hostname.toLowerCase();
+        return ALLOWED_VAVOO_HOSTS.some(allowed => host === allowed || host.endsWith(`.${allowed}`));
+    } catch {
+        return false;
+    }
+}
+
+function safeDecodeURIComponent(raw: string): string {
+    try { return decodeURIComponent(raw); } catch { return raw; }
+}
+
+export function isPrivateOrLoopbackIpHost(rawHost: string): boolean {
+    const host = (rawHost || '').trim().replace(/^\[|\]$/g, '').toLowerCase();
+    if (!host) return true;
+    if (host === 'localhost' || host.endsWith('.localhost') || host === '0.0.0.0' || host === '::' || host === '::1') return true;
+    if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) return true;
+    const mapped = host.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+    const v4 = mapped ? mapped[1] : host;
+    const m = v4.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+    if (m) {
+        const a = parseInt(m[1], 10);
+        const b = parseInt(m[2], 10);
+        if (a === 0 || a === 10 || a === 127) return true;
+        if (a === 100 && b >= 64 && b <= 127) return true;
+        if (a === 169 && b === 254) return true;
+        if (a === 172 && b >= 16 && b <= 31) return true;
+        if (a === 192 && b === 168) return true;
+    }
+    return false;
 }
 
 // Toggle to include stream headers: default OFF
@@ -1291,6 +1329,9 @@ function buildTsFallbackUrl(vavooPlayUrl: string, tsSig: string): string | null 
     return `${base}.ts?n=1&b=5&vavoo_auth=${encodeURIComponent(tsSig)}`;
 }
 
+const CATALOG_BASES = ['https://vavoo.to', 'https://voltop.net', 'https://vavoo.net'];
+const MAX_CATALOG_PAGES = 50;
+
 async function vavooCatalog(group: string, signature: string): Promise<any[] | null> {
     if (Date.now() < catalogApiCooldownUntil) return null;
     const headers: any = {
@@ -1303,8 +1344,16 @@ async function vavooCatalog(group: string, signature: string): Promise<any[] | n
     const out: any[] = [];
     let cursor: any = 0;
     let page = 0;
+    const seenCursors = new Set<string>();
     do {
         page++;
+        if (page > MAX_CATALOG_PAGES) {
+            console.warn(`[CATALOG] Stopping pagination for group ${group} after ${MAX_CATALOG_PAGES} pages`);
+            break;
+        }
+        const cursorKey = String(cursor);
+        if (page > 1 && seenCursors.has(cursorKey)) break;
+        seenCursors.add(cursorKey);
         if (page > 1) {
             await sleep(300); // polite pause between pages
         }
@@ -1312,35 +1361,40 @@ async function vavooCatalog(group: string, signature: string): Promise<any[] | n
         let success = false;
         let lastErr = '';
         let server5xx = false;
-        for (let attempt = 0; attempt < 2; attempt++) {
-            if (attempt > 0) {
-                console.warn(`[CATALOG] Retrying page ${page} for group ${group} (cursor: ${cursor}) in 400ms (attempt ${attempt + 1}/2)...`);
-                await sleep(400);
-            }
-            try {
-                const res = await fetch('https://vavoo.to/mediahubmx-catalog.json', {
-                    method: 'POST',
-                    headers,
-                    body: JSON.stringify(body),
-                    agent: getAgent('https://vavoo.to/mediahubmx-catalog.json'),
-                    timeout: 6000
-                } as any);
-                if (!res.ok) {
-                    lastErr = `HTTP ${res.status}`;
-                    server5xx = res.status >= 500;
-                    console.warn(`[CATALOG] vavooCatalog response not ok for group ${group} (page ${page}, attempt ${attempt + 1}): ${lastErr}`);
-                    continue;
+        for (const base of CATALOG_BASES) {
+            const endpoint = `${base}/mediahubmx-catalog.json`;
+            for (let attempt = 0; attempt < 2; attempt++) {
+                if (attempt > 0) {
+                    console.warn(`[CATALOG] Retrying page ${page} for group ${group} on ${base} (attempt ${attempt + 1}/2)...`);
+                    await sleep(400);
                 }
-                const j: any = await res.json();
-                out.push(...(j?.items || []));
-                cursor = j?.nextCursor;
-                success = true;
-                catalogApiCooldownUntil = 0;
-                break;
-            } catch (fetchErr: any) {
-                lastErr = fetchErr?.message || String(fetchErr);
-                console.warn(`[CATALOG] vavooCatalog fetch error for group ${group} (page ${page}, attempt ${attempt + 1}):`, lastErr);
+                try {
+                    const res = await fetch(endpoint, {
+                        method: 'POST',
+                        headers,
+                        body: JSON.stringify(body),
+                        agent: getAgent(endpoint),
+                        timeout: 6000
+                    } as any);
+                    if (!res.ok) {
+                        lastErr = `HTTP ${res.status}`;
+                        server5xx = res.status >= 500;
+                        console.warn(`[CATALOG] vavooCatalog response not ok for group ${group} (${base}, page ${page}, attempt ${attempt + 1}): ${lastErr}`);
+                        if (res.status >= 500) break;
+                        continue;
+                    }
+                    const j: any = await res.json();
+                    out.push(...(j?.items || []));
+                    cursor = j?.nextCursor;
+                    success = true;
+                    catalogApiCooldownUntil = 0;
+                    break;
+                } catch (fetchErr: any) {
+                    lastErr = fetchErr?.message || String(fetchErr);
+                    console.warn(`[CATALOG] vavooCatalog fetch error for group ${group} (${base}, page ${page}, attempt ${attempt + 1}):`, lastErr);
+                }
             }
+            if (success) break;
         }
         if (!success) {
             if (server5xx && page === 1) {
@@ -1383,14 +1437,46 @@ async function resolveVavooPlay(url: string, signature: string): Promise<string 
     return null;
 }
 
+const sigCacheByIp = new Map<string, { sig: string; validUntil: number }>();
+const MAX_SIG_CACHE_SIZE = 200;
+
+function getCachedSig(clientIp: string | null): { sig: string; validUntil: number } | null {
+    const key = clientIp || '__server__';
+    const entry = sigCacheByIp.get(key);
+    if (!entry) return null;
+    if (entry.validUntil - 2 * 60 * 1000 <= Date.now()) {
+        sigCacheByIp.delete(key);
+        return null;
+    }
+    return entry;
+}
+
+function setCachedSig(clientIp: string | null, sig: string, validUntil: number): void {
+    if (!sig || !validUntil || validUntil <= Date.now() + 2 * 60 * 1000) return;
+    const key = clientIp || '__server__';
+    sigCacheByIp.set(key, { sig, validUntil });
+    while (sigCacheByIp.size > MAX_SIG_CACHE_SIZE) {
+        const oldest = sigCacheByIp.keys().next().value;
+        if (!oldest) break;
+        sigCacheByIp.delete(oldest);
+    }
+}
+
 // Combined resolve with plugin-aligned auth headers, IP rewriting, and TS fallback.
 async function resolveVavooCleanUrl(vavooPlayUrl: string, clientIp: string | null): Promise<{ url: string; headers: Record<string, string>; validUntil?: number } | null> {
     try {
-        if (!vavooPlayUrl || !vavooPlayUrl.includes('vavoo.to')) return null;
+        if (!isAllowedVavooUrl(vavooPlayUrl)) return null;
 
         const startedAt = Date.now();
         let sigValidUntil = 0;
-        vdbg('Clean resolve START', { url: vavooPlayUrl.substring(0, 120), ip: clientIp || '(none)' });
+        let addonSig: string | null = null;
+        vdbg('Clean resolve START', { url: redactLogUrl(vavooPlayUrl).substring(0, 120), ip: clientIp || '(none)' });
+
+        const cachedSig = getCachedSig(clientIp);
+        if (cachedSig) {
+            addonSig = cachedSig.sig;
+            sigValidUntil = cachedSig.validUntil;
+        }
 
         // Prepare ping payload with client IP in ipLocation
         const uniqueId = crypto.randomBytes(8).toString('hex');
@@ -1440,80 +1526,82 @@ async function resolveVavooCleanUrl(vavooPlayUrl: string, clientIp: string | nul
             vdbg('Ping will use SERVER IP (no client IP observed)');
         }
 
-        vdbg('Ping POST https://www.vypn.net/api/app/ping', { ipLocation: pingBody.ipLocation });
-        const pingRes = await fetch('https://www.vypn.net/api/app/ping', {
-            method: 'POST',
-            headers: pingHeaders,
-            body: JSON.stringify(pingBody),
-            agent: getAgent('https://www.vypn.net/api/app/ping'),
-            timeout: 10000
-        } as any);
-        vdbg('Ping response', { status: (pingRes as any).status, ok: (pingRes as any).ok, tookMs: Date.now() - startedAt });
-
-        let addonSig: string | null = null;
-        if (!pingRes.ok) {
-            let text = '';
-            try { text = await pingRes.text(); } catch { }
-            vdbg('Ping NOT OK, body snippet:', text.substring(0, 300));
-            // Fallback: retry without forwarding headers and with null ipLocation
-            const fallbackBody = { ...pingBody, ipLocation: null };
-            const fallbackHeaders: Record<string, string> = {
-                'user-agent': VAVOO_PING_UA,
-                'accept': 'application/json',
-                'content-type': 'application/json; charset=utf-8',
-                'accept-encoding': 'gzip',
-                'Accept-Language': 'de'
-            };
-            vdbg('Ping FALLBACK without client headers/ipLocation');
-            const pingRes2 = await fetch('https://www.vypn.net/api/app/ping', {
+        if (!addonSig) {
+            vdbg('Ping POST https://www.vypn.net/api/app/ping', { ipLocation: pingBody.ipLocation });
+            const pingRes = await fetch('https://www.vypn.net/api/app/ping', {
                 method: 'POST',
-                headers: fallbackHeaders,
-                body: JSON.stringify(fallbackBody),
+                headers: pingHeaders,
+                body: JSON.stringify(pingBody),
                 agent: getAgent('https://www.vypn.net/api/app/ping'),
                 timeout: 10000
             } as any);
-            vdbg('Ping fallback response', { status: (pingRes2 as any).status, ok: (pingRes2 as any).ok });
-            if (!pingRes2.ok) return null;
-            const pj2: any = await pingRes2.json();
-            addonSig = pj2?.addonSig || null;
-            if (!addonSig) return null;
-        } else {
-            const pingJson: any = await pingRes.json();
-            addonSig = pingJson?.addonSig || null;
-            if (!addonSig) {
-                vdbg('Ping OK but addonSig missing.');
-                return null;
-            }
-        }
+            vdbg('Ping response', { status: (pingRes as any).status, ok: (pingRes as any).ok, tookMs: Date.now() - startedAt });
 
-        const sigPreview = maskSig(String(addonSig));
-        vdbg('Ping OK, addonSig preview:', sigPreview);
-
-        // Decode and REWRITE addonSig: replace ips with client IP, then re-encode
-        try {
-            const decoded = Buffer.from(String(addonSig), 'base64').toString('utf8');
-            let sigObj: any = null;
-            try { sigObj = JSON.parse(decoded); } catch { }
-            if (sigObj) {
-                let dataObj: any = {};
-                try { dataObj = JSON.parse(sigObj?.data || '{}'); } catch { }
-                if (typeof dataObj?.validUntil === 'number') sigValidUntil = dataObj.validUntil;
-                const currentIps = Array.isArray(dataObj.ips) ? dataObj.ips : [];
-                vdbg('addonSig.data ips (before):', currentIps);
-                if (clientIp) {
-                    const newIps = [clientIp, ...currentIps.filter((x: any) => x && x !== clientIp)];
-                    dataObj.ips = newIps;
-                    if (typeof dataObj.ip === 'string') dataObj.ip = clientIp;
-                    sigObj.data = JSON.stringify(dataObj);
-                    const reencoded = Buffer.from(JSON.stringify(sigObj), 'utf8').toString('base64');
-                    vdbg('addonSig REWRITTEN with client IP', { oldLen: String(addonSig).length, newLen: reencoded.length });
-                    vdbg('addonSig.data ips (after):', newIps);
-                    addonSig = reencoded;
-                } else {
-                    vdbg('No client IP observed, addonSig not rewritten');
+            if (!pingRes.ok) {
+                let text = '';
+                try { text = await pingRes.text(); } catch { }
+                vdbg('Ping NOT OK, body snippet:', text.substring(0, 300));
+                // Fallback: retry without forwarding headers and with null ipLocation
+                const fallbackBody = { ...pingBody, ipLocation: null };
+                const fallbackHeaders: Record<string, string> = {
+                    'user-agent': VAVOO_PING_UA,
+                    'accept': 'application/json',
+                    'content-type': 'application/json; charset=utf-8',
+                    'accept-encoding': 'gzip',
+                    'Accept-Language': 'de'
+                };
+                vdbg('Ping FALLBACK without client headers/ipLocation');
+                const pingRes2 = await fetch('https://www.vypn.net/api/app/ping', {
+                    method: 'POST',
+                    headers: fallbackHeaders,
+                    body: JSON.stringify(fallbackBody),
+                    agent: getAgent('https://www.vypn.net/api/app/ping'),
+                    timeout: 10000
+                } as any);
+                vdbg('Ping fallback response', { status: (pingRes2 as any).status, ok: (pingRes2 as any).ok });
+                if (!pingRes2.ok) return null;
+                const pj2: any = await pingRes2.json();
+                addonSig = pj2?.addonSig || null;
+                if (!addonSig) return null;
+            } else {
+                const pingJson: any = await pingRes.json();
+                addonSig = pingJson?.addonSig || null;
+                if (!addonSig) {
+                    vdbg('Ping OK but addonSig missing.');
+                    return null;
                 }
             }
-        } catch { }
+
+            const sigPreview = maskSig(String(addonSig));
+            vdbg('Ping OK, addonSig preview:', sigPreview);
+
+            // Decode and REWRITE addonSig: replace ips with client IP, then re-encode
+            try {
+                const decoded = Buffer.from(String(addonSig), 'base64').toString('utf8');
+                let sigObj: any = null;
+                try { sigObj = JSON.parse(decoded); } catch { }
+                if (sigObj) {
+                    let dataObj: any = {};
+                    try { dataObj = JSON.parse(sigObj?.data || '{}'); } catch { }
+                    if (typeof dataObj?.validUntil === 'number') sigValidUntil = dataObj.validUntil;
+                    const currentIps = Array.isArray(dataObj.ips) ? dataObj.ips : [];
+                    vdbg('addonSig.data ips (before):', currentIps);
+                    if (clientIp) {
+                        const newIps = [clientIp, ...currentIps.filter((x: any) => x && x !== clientIp)];
+                        dataObj.ips = newIps;
+                        if (typeof dataObj.ip === 'string') dataObj.ip = clientIp;
+                        sigObj.data = JSON.stringify(dataObj);
+                        const reencoded = Buffer.from(JSON.stringify(sigObj), 'utf8').toString('base64');
+                        vdbg('addonSig REWRITTEN with client IP', { oldLen: String(addonSig).length, newLen: reencoded.length });
+                        vdbg('addonSig.data ips (after):', newIps);
+                        addonSig = reencoded;
+                    } else {
+                        vdbg('No client IP observed, addonSig not rewritten');
+                    }
+                }
+            } catch { }
+            setCachedSig(clientIp, addonSig as string, sigValidUntil || (Date.now() + 10 * 60 * 1000));
+        }
 
         // Resolve
         const resolveHeaders: Record<string, string> = {
@@ -1582,17 +1670,22 @@ async function resolveVavooCleanUrl(vavooPlayUrl: string, clientIp: string | nul
                 const workerRes = await fetch(workerReqUrl, {
                     method: 'GET',
                     headers: workerHeaders,
-                    redirect: 'manual'
+                    agent: getAgent(workerReqUrl),
+                    redirect: 'manual',
+                    timeout: 8000
                 } as any);
 
                 let resolvedUrl: string | null = null;
                 let workerExtraHdrs: Record<string, string> = {};
                 if (workerRes.status === 302 || workerRes.status === 301) {
                     resolvedUrl = workerRes.headers.get('Location');
+                    try { (workerRes as any).body?.destroy?.(); } catch { }
                 } else if (workerRes.ok) {
                     const j: any = await workerRes.json().catch(() => ({}));
                     resolvedUrl = j.url || null;
                     workerExtraHdrs = sanitizeRequestHeaders(j.headers);
+                } else {
+                    try { (workerRes as any).body?.destroy?.(); } catch { }
                 }
 
                 if (resolvedUrl) {
@@ -1614,7 +1707,13 @@ async function resolveVavooCleanUrl(vavooPlayUrl: string, clientIp: string | nul
         const tsUrl = buildTsFallbackUrl(vavooPlayUrl, tsSig);
         if (!tsUrl) return null;
         try {
-            const probe = await fetch(tsUrl, { method: 'GET', headers: { 'User-Agent': VAVOO_TS_UA }, timeout: 10000 } as any);
+            const probe = await fetch(tsUrl, {
+                method: 'GET',
+                headers: { 'User-Agent': VAVOO_TS_UA, 'Range': 'bytes=0-1023' },
+                agent: getAgent(tsUrl),
+                timeout: 10000
+            } as any);
+            try { (probe as any).body?.destroy?.(); } catch { }
             if (!probe.ok) return null;
         } catch {
             return null;
@@ -1916,7 +2015,7 @@ builder.defineCatalogHandler(async ({ id, type, extra }: { id: string; type: str
         if (isGuideRequest) {
             const metasDetailed = pagedGroups.map(({ baseName, items: groupItems }) => {
                 const hint = getResolvedHint(country.id, baseName);
-                const fallbackArt = fallbackPosterAbsUrl || TVVOO_FALLBACK_ABS;
+                const fallbackArt = getFallbackArtUrl();
                 const actualLogoArt = hint.logo || undefined;
                 const logoArt = actualLogoArt || getPlaceholderLogo(baseName);
                 const posterArt = country.id === 'it'
@@ -1962,7 +2061,7 @@ builder.defineCatalogHandler(async ({ id, type, extra }: { id: string; type: str
         // Build metas (one per baseName group)
         const metas = pagedGroups.map(({ baseName, items: groupItems }) => {
             const hint = getResolvedHint(country.id, baseName);
-            const fallbackArt = fallbackPosterAbsUrl || TVVOO_FALLBACK_ABS;
+            const fallbackArt = getFallbackArtUrl();
             const actualLogoArt = hint.logo || undefined;
             const logoArt = actualLogoArt || getPlaceholderLogo(baseName);
             const posterArt = country.id === 'it'
@@ -2074,8 +2173,8 @@ builder.defineMetaHandler(async ({ type, id }: { type: string; id: string }) => 
         // Strictly parse isolated video addon namespace only (never accept audio addon vavoo* IDs)
         const rest = id.slice('snxvid_'.length);
         const [nameEnc, urlEnc] = (rest || '').split('|');
-        const name = decodeURIComponent(nameEnc || 'Unknown');
-        const vavooUrl = decodeURIComponent(urlEnc || '');
+        const name = safeDecodeURIComponent(nameEnc || 'Unknown');
+        const vavooUrl = safeDecodeURIComponent(urlEnc || '');
         const isGroup = vavooUrl.startsWith('group:');
         // Try to infer a country by URL from cache
         const guessCountryIdByUrl = (u: string): string | null => {
@@ -2086,8 +2185,12 @@ builder.defineMetaHandler(async ({ type, id }: { type: string; id: string }) => 
         };
         // Remove duplicate suffix we add in catalog (e.g., " (1)", " (2)" or legacy " 1") for better matching
         const baseName = cleanupChannelName(name);
-        const cid = isGroup ? (vavooUrl.split(':')[1] || null) : (vavooUrl ? guessCountryIdByUrl(vavooUrl) : null);
-        const fallbackArt = fallbackPosterAbsUrl || TVVOO_FALLBACK_ABS;
+        const rawCid = isGroup ? (vavooUrl.split(':')[1] || null) : (vavooUrl ? guessCountryIdByUrl(vavooUrl) : null);
+        const cid = rawCid && SUPPORTED_COUNTRIES.some(c => c.id === rawCid) ? rawCid : null;
+        if (!((isGroup && cid) || (vavooUrl && /^https?:\/\//i.test(vavooUrl)))) {
+            return { meta: null as any };
+        }
+        const fallbackArt = getFallbackArtUrl();
         let actualLogoArt: string | undefined;
         if (cid) {
             actualLogoArt = (cid === 'it' ? findBestLogo(cid, baseName) : findStaticLogo(cid, baseName)) || undefined;
@@ -2205,10 +2308,25 @@ const lastIpByStreamId = new Map<string, { ip: string; ts: number }>();
 const lastMfByStreamId = new Map<string, { url: string; psw: string; ts: number }>();
 // Keep a short-lived map from stream id -> last seen cfg path segment (e.g. "it-cln") filled by Express middleware
 const lastCfgByStreamId = new Map<string, { cfg: string; ts: number }>();
+const MAX_STREAM_STATE_ENTRIES = 5000;
 
+function pruneStreamStateMaps(): void {
+    const now = Date.now();
+    for (const map of [lastIpByStreamId, lastMfByStreamId, lastCfgByStreamId] as Array<Map<string, { ts: number }>>) {
+        for (const [k, v] of Array.from(map.entries())) {
+            if (now - v.ts > 120000) map.delete(k);
+        }
+        while (map.size > MAX_STREAM_STATE_ENTRIES) {
+            const oldest = map.keys().next().value;
+            if (!oldest) break;
+            map.delete(oldest);
+        }
+    }
+}
 
 builder.defineStreamHandler(async ({ id }: { id: string }, req: any) => {
     try {
+        pruneStreamStateMaps();
         const fullId = id;
         const cleanId = (id || '').replace(/:epg:.*$/, '');
         if (cleanId === SONIX_PROMO_META_ID) {
@@ -2368,17 +2486,6 @@ builder.defineStreamHandler(async ({ id }: { id: string }, req: any) => {
         const streams: Stream[] = [];
         let clientIp = getClientIpFromReq(req as any);
         if (!clientIp) clientIp = lastIpByStreamId.get(id)?.ip || null;
-        // Stale-cache cleanup
-        const now = Date.now();
-        for (const [k, v] of Array.from(lastIpByStreamId.entries())) {
-            if (now - v.ts > 120000) lastIpByStreamId.delete(k);
-        }
-        for (const [k, v] of Array.from(lastMfByStreamId.entries())) {
-            if (now - v.ts > 120000) lastMfByStreamId.delete(k);
-        }
-        for (const [k, v] of Array.from(lastCfgByStreamId.entries())) {
-            if (now - v.ts > 120000) lastCfgByStreamId.delete(k);
-        }
         const defaultHdrs = { 'User-Agent': VAVOO_API_UA, 'Referer': 'https://vavoo.to/', 'Origin': 'https://vavoo.to' } as Record<string, string>;
         // Mode 1: MFP proxy → Proxy (+ optional Clean)
         if (vavooUrl && mfUrl && mfPsw) {
@@ -2485,10 +2592,11 @@ function getActiveBaseUrl(req?: Request): string {
 function getRequestLogoUrl(req: Request): string {
     return `${getActiveBaseUrl(req)}/sonix-logo.png`;
 }
-// Compute absolute URL for fallback poster/logo on each request
-const FALLBACK_POSTER_FILE = path.join(__dirname, 'tvvoo.png');
-// Always use absolute raw GitHub URL for fallback artwork
-let fallbackPosterAbsUrl = TVVOO_FALLBACK_ABS;
+// Local fallback artwork URL served by this addon (replaces legacy external TvVoo asset)
+function getFallbackArtUrl(req?: Request): string {
+    const base = getActiveBaseUrl(req);
+    return base ? `${base}${FALLBACK_LOGO_PATH}` : FALLBACK_LOGO_PATH;
+}
 // Force fresh fetches from Stremio clients and support both query-based and path-based entry config
 // Path-based: /key1=val1&key2=val2/manifest.json
 // Safe Path-based (recommended): /cfg-it-uk-fr/manifest.json or /cfg-it-uk-fr/free/manifest.json
@@ -2633,6 +2741,7 @@ export type ProxiedResourceResult = ProxiedBinaryResult | ProxiedManifestResult;
 const SENSITIVE_REQUEST_HEADERS = new Set(["authorization", "cookie"]);
 const MAX_REDIRECTS = 6;
 const MAX_SESSION_RESOURCES = 600;
+const MAX_SESSIONS = 250;
 
 function deriveBaseUrl(fullUrl: string): string {
     try {
@@ -2703,12 +2812,22 @@ function looksLikeMpegTsBuffer(buf: Buffer): boolean {
 export class LiveManifestManager {
     private sessionsByKey: Map<string, string> = new Map();
     private sessionsById: Map<string, LiveStreamSession> = new Map();
+    private cleanupTimer: ReturnType<typeof setInterval> | null = null;
 
     constructor() {
-        const interval = setInterval(() => this.cleanup(), 10 * 60 * 1000);
-        if (typeof (interval as any).unref === "function") {
-            (interval as any).unref();
+        this.cleanupTimer = setInterval(() => this.cleanup(), 10 * 60 * 1000);
+        if (typeof (this.cleanupTimer as any).unref === "function") {
+            (this.cleanupTimer as any).unref();
         }
+    }
+
+    public destroy(): void {
+        if (this.cleanupTimer) {
+            clearInterval(this.cleanupTimer);
+            this.cleanupTimer = null;
+        }
+        this.sessionsById.clear();
+        this.sessionsByKey.clear();
     }
 
     private getKey(playUrl: string, clientIp: string | null): string {
@@ -2722,6 +2841,18 @@ export class LiveManifestManager {
                 this.sessionsById.delete(sid);
                 const k = this.getKey(s.playUrl, s.clientIp);
                 if (this.sessionsByKey.get(k) === sid) {
+                    this.sessionsByKey.delete(k);
+                }
+            }
+        }
+        while (this.sessionsById.size > MAX_SESSIONS) {
+            const oldestSid = this.sessionsById.keys().next().value;
+            if (!oldestSid) break;
+            const oldSession = this.sessionsById.get(oldestSid);
+            this.sessionsById.delete(oldestSid);
+            if (oldSession) {
+                const k = this.getKey(oldSession.playUrl, oldSession.clientIp);
+                if (this.sessionsByKey.get(k) === oldestSid) {
                     this.sessionsByKey.delete(k);
                 }
             }
@@ -2857,7 +2988,18 @@ export class LiveManifestManager {
         timeoutMs = 5000
     ): Promise<{ res: any; finalUrl: string }> {
         let currentUrl = startUrl;
+        let allowPrivateTargets = false;
+        try {
+            allowPrivateTargets = isPrivateOrLoopbackIpHost(new URL(startUrl).hostname);
+        } catch { }
         for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+            if (!allowPrivateTargets) {
+                let curHost = '';
+                try { curHost = new URL(currentUrl).hostname; } catch { }
+                if (isPrivateOrLoopbackIpHost(curHost)) {
+                    throw new UpstreamHttpError(403, "Blocked redirect to private or loopback host");
+                }
+            }
             const headers = this.buildOutboundHeaders(session, currentUrl, extraHeaders);
             const res = await fetch(currentUrl, {
                 headers,
@@ -2880,6 +3022,10 @@ export class LiveManifestManager {
                 if (nextUrl.protocol !== "http:" && nextUrl.protocol !== "https:") {
                     try { await res.arrayBuffer?.(); } catch { }
                     throw new UpstreamHttpError(502, "Blocked non-HTTP upstream redirect");
+                }
+                if (!allowPrivateTargets && isPrivateOrLoopbackIpHost(nextUrl.hostname)) {
+                    try { await res.arrayBuffer?.(); } catch { }
+                    throw new UpstreamHttpError(403, "Blocked redirect to private or loopback host");
                 }
                 try {
                     if (res.body && typeof res.body.destroy === "function") res.body.destroy();
@@ -2920,7 +3066,20 @@ export class LiveManifestManager {
         while (session.resources.size > MAX_SESSION_RESOURCES) {
             const oldestKey = session.resources.keys().next().value;
             if (!oldestKey) break;
+            const evicted = session.resources.get(oldestKey);
             session.resources.delete(oldestKey);
+            if (evicted) {
+                const fnKey = `${evicted.kind}:${evicted.filenameKey}`;
+                if (session.byFilename.get(fnKey) === evicted.upstreamUrl) {
+                    session.byFilename.delete(fnKey);
+                }
+                if (evicted.relativePath) {
+                    const relKey = `${evicted.kind}:${evicted.relativePath}`;
+                    if (session.byRelative.get(relKey) === evicted.upstreamUrl) {
+                        session.byRelative.delete(relKey);
+                    }
+                }
+            }
         }
         return entry;
     }
@@ -3020,7 +3179,7 @@ export class LiveManifestManager {
             rewritten = await attemptFetchManifest(session);
         } catch (err: any) {
             const status = err instanceof UpstreamHttpError ? err.status : 0;
-            console.warn(`[LiveManifest] Upstream fetch issue (${err?.message}) for ${redactLogUrl(playUrl).substring(0, 80)}`);
+            console.warn(`[LiveManifest] Upstream fetch issue (${sanitizeUpstreamErrorMessage(err?.message)}) for ${redactLogUrl(playUrl).substring(0, 80)}`);
 
             // On auth failure (401/403), NEVER return stale cached manifest — renew immediately once!
             if (status !== 401 && status !== 403 && session.lastManifest && (now - session.lastManifestTime) < 10000) {
@@ -3277,11 +3436,27 @@ const liveManifestManager = new LiveManifestManager();
 
 // --- END FULL HLS PROXY NO-FREEZE MANAGER ---
 
+export function sanitizeUpstreamErrorMessage(raw: unknown): string {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    return s.replace(/https?:\/\/[^\s"'<>]+/gi, (match) => {
+        try {
+            const u = new URL(match);
+            return `${u.origin}/[redacted]`;
+        } catch {
+            return '[redacted-url]';
+        }
+    });
+}
+
 // Live M3U8 Manifest Proxy Endpoint (Full HLS proxy + auto token renewal)
 app.get(['/live/manifest.m3u8', '/:cfg/live/manifest.m3u8', '/cfg-:cfg/live/manifest.m3u8'], async (req: Request, res: Response) => {
-    const playUrl = String(req.query.url || '');
+    const playUrl = String(req.query.url || '').trim();
     if (!playUrl) {
         return res.status(400).send('Missing url parameter');
+    }
+    if (!isAllowedVavooUrl(playUrl)) {
+        return res.status(400).send('Unsupported upstream url host');
     }
     const clientIp = getClientIpFromReq(req);
     const proxyBase = getActiveBaseUrl(req);
@@ -3294,9 +3469,10 @@ app.get(['/live/manifest.m3u8', '/:cfg/live/manifest.m3u8', '/cfg-:cfg/live/mani
         res.setHeader('Access-Control-Allow-Origin', '*');
         res.send(m3u8);
     } catch (err: any) {
-        console.error('[LiveManifest] Error serving live manifest:', err?.message);
+        const safeMsg = sanitizeUpstreamErrorMessage(err?.message) || 'Error generating live stream manifest';
+        console.error('[LiveManifest] Error serving live manifest:', safeMsg);
         const status = err instanceof UpstreamHttpError ? err.status : 502;
-        res.status(status).send(err?.message || 'Error generating live stream manifest');
+        res.status(status).send(safeMsg);
     }
 });
 
@@ -3323,9 +3499,17 @@ app.get(['/live/proxy/:sid/:rid/:file', '/:cfg/live/proxy/:sid/:rid/:file', '/cf
         if (result.acceptRanges) res.setHeader('Accept-Ranges', result.acceptRanges);
         if (result.contentLength) res.setHeader('Content-Length', result.contentLength);
         if (result.bodyStream && typeof result.bodyStream.pipe === "function") {
+            const onClientClose = () => {
+                try { result.bodyStream.destroy?.(); } catch { }
+            };
+            res.on('close', onClientClose);
             result.bodyStream.on("error", () => {
+                res.off('close', onClientClose);
                 if (!res.headersSent) res.status(502);
                 res.end();
+            });
+            result.bodyStream.on("end", () => {
+                res.off('close', onClientClose);
             });
             return result.bodyStream.pipe(res);
         }
@@ -3335,7 +3519,8 @@ app.get(['/live/proxy/:sid/:rid/:file', '/:cfg/live/proxy/:sid/:rid/:file', '/cf
         return res.end();
     } catch (err: any) {
         const status = err instanceof UpstreamHttpError ? err.status : 502;
-        res.status(status).send(err?.message || 'Proxy resource error');
+        const safeMsg = sanitizeUpstreamErrorMessage(err?.message) || 'Proxy resource error';
+        res.status(status).send(safeMsg);
     }
 });
 
@@ -3385,6 +3570,7 @@ app.get(['/cfg-:cfg/free/manifest.json', '/cfg-:cfg/force/manifest.json', '/cfg-
                 ...countries.map(c => {
                     const opts = categoriesOptionsForCountry(c.id);
                     const extra: any[] = [
+                        { name: 'search', isRequired: false },
                         ...(c.id === EPG_COUNTRY_ID ? [{ name: 'date', isRequired: false }] : []),
                         { name: 'skip', isRequired: false }
                     ];
@@ -3400,7 +3586,8 @@ app.get(['/cfg-:cfg/free/manifest.json', '/cfg-:cfg/force/manifest.json', '/cfg-
                 }))
             ],
         } as Manifest & { behaviorHints?: any };
-        if (mfUrl && mfPsw) (dyn as any).behaviorHints = { ...(dyn as any).behaviorHints, proxy: { url: mfUrl, psw: mfPsw } };
+        // Never expose plaintext proxy passwords in manifest responses
+        if (mfUrl && mfPsw) (dyn as any).behaviorHints = { ...(dyn as any).behaviorHints, proxyConfigured: true };
         res.end(JSON.stringify(dyn));
     } catch (e) {
         res.status(500).json({ err: 'bad-config' });
@@ -3598,7 +3785,7 @@ app.get('/', (_req: Request, res: Response) => {
         const html = fs.readFileSync(filePath, 'utf8');
         res.send(html);
     } catch {
-        res.send('<h1>VAVOO Clean</h1><p>Manifest: /manifest.json</p>');
+        res.send('<h1>SONIX VIDEO</h1><p>Manifest: /manifest.json</p>');
     }
 });
 // Stremio configuration gear should open a configure page; serve the same landing UI
@@ -3609,7 +3796,7 @@ app.get('/configure', (req: Request, res: Response) => {
         const html = fs.readFileSync(filePath, 'utf8');
         res.send(html);
     } catch {
-        res.send('<h1>VAVOO Clean</h1><p>Manifest: /manifest.json</p>');
+        res.send('<h1>SONIX VIDEO</h1><p>Manifest: /manifest.json</p>');
     }
 });
 // Compatibility: support '/configure/:cfg' and '/:cfg/configure' styles by redirecting to query-based configure
@@ -3639,7 +3826,7 @@ app.get('/cfg-:cfg/configure', (_req: Request, res: Response) => {
         const html = fs.readFileSync(filePath, 'utf8');
         res.send(html);
     } catch {
-        res.send('<h1>VAVOO Clean</h1><p>Manifest: /manifest.json</p>');
+        res.send('<h1>SONIX VIDEO</h1><p>Manifest: /manifest.json</p>');
     }
 });
 // Serve official SONIX ADDONS artwork directly from dist or public
@@ -3714,16 +3901,19 @@ app.get('/debug/proxy', (_req: Request, res: Response) => {
 app.get('/debug/resolve', async (req: Request, res: Response) => {
     try {
         const name = String(req.query.name || '');
-        const url = String(req.query.url || '');
+        const url = String(req.query.url || '').trim();
+        if (!url || !isAllowedVavooUrl(url)) {
+            return res.status(400).json({ error: 'invalid-url' });
+        }
         const ipOverride = req.query.ip ? String(req.query.ip) : null;
         const clientIp = ipOverride || getClientIpFromReq(req);
-        vdbg('DEBUG RESOLVE', { name, url, clientIp });
+        vdbg('DEBUG RESOLVE', { name, url: redactLogUrl(url), clientIp });
         const sig = await getVavooSignature(clientIp);
         if (!sig) return res.status(502).json({ error: 'no-signature' });
         const resolved = await resolveVavooPlay(url, sig);
         if (!resolved) return res.status(404).json({ error: 'not-resolved' });
         const hdrs = { 'User-Agent': VAVOO_API_UA, 'Referer': 'https://vavoo.to/', 'Origin': 'https://vavoo.to' } as Record<string, string>;
-        return res.json({ name, url, clientIp, resolved, headers: hdrs });
+        return res.json({ name, url: redactLogUrl(url), clientIp, resolved, headers: hdrs });
     } catch (e: any) {
         console.error('DEBUG RESOLVE error:', e?.message || e);
         return res.status(500).json({ error: 'debug-failed' });
@@ -3780,11 +3970,10 @@ app.use('/cfg-:cfg', router);
 
 // Global error handler to ensure CORS headers are always present even on crash
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
-    console.error('[VAVOO] Express error:', err);
+    console.error('[SONIX VIDEO] Express error:', err?.message || err);
     if (!res.headersSent) {
         res.setHeader('Access-Control-Allow-Origin', '*');
-        const msg = String(err instanceof Error ? err.message : err);
-        res.status(500).json({ error: 'internal-error', details: msg });
+        res.status(500).json({ error: 'internal-error' });
     }
 });
 
@@ -4103,6 +4292,7 @@ if (DO_SCHEDULE_REFRESH) {
 
 // Export for testing/embedding without starting the server
 export function closeAddonHttpAgents(): void {
+    try { liveManifestManager.destroy(); } catch {}
     try { httpAgent.destroy(); } catch {}
     try { httpsAgent.destroy(); } catch {}
 }
@@ -4111,5 +4301,20 @@ export { app, router, builder };
 // Only start listening when executed directly (not when required as a module)
 // This prevents EADDRINUSE when running `node -e "require('./dist/addon.js')"`
 if (typeof require !== 'undefined' && typeof module !== 'undefined' && require.main === module) {
-    app.listen(port, '0.0.0.0', () => console.log(`VAVOO Clean addon on http://localhost:${port}/manifest.json`));
+    const server = app.listen(port, '0.0.0.0', () => {
+        console.log(`SONIX VIDEO addon listening on http://0.0.0.0:${port}/manifest.json`);
+    });
+    const shutdown = (signal: string) => {
+        console.log(`[SONIX VIDEO] Received ${signal}, shutting down gracefully...`);
+        server.close(() => {
+            closeAddonHttpAgents();
+            process.exit(0);
+        });
+        setTimeout(() => {
+            closeAddonHttpAgents();
+            process.exit(1);
+        }, 10000).unref();
+    };
+    process.on('SIGTERM', () => shutdown('SIGTERM'));
+    process.on('SIGINT', () => shutdown('SIGINT'));
 }

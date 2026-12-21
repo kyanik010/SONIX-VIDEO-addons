@@ -1,0 +1,42 @@
+# VCS and local tooling
+.git
+.gitignore
+.github
+.vscode
+.idea
+
+# Dependencies and build output
+node_modules
+dist
+build
+coverage
+
+# Secrets and local env
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Logs and temp files
+*.log
+npm-debug.log*
+.DS_Store
+
+# Legacy Docker backups and docs
+Dockerfile.*
+README.md
+CHANGELOG.md
+howtobeamup.md
+metadata.json
+index.html
+vite.config.ts
+public/tvvoo.png
+public/tvvoo.pngold
+src/tvvoo-cover-maps.generated.json
+src/App.tsx
+src/main.tsx
+src/index.css
+
+# Tests
+test

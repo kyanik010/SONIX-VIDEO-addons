@@ -1,9 +1,10 @@
 name: Release Please
 
+# Disabled on automatic push because this repository does not permit
+# GitHub Actions to create or approve pull requests.
+# Run manually after enabling PR permissions in repository settings if needed.
 on:
-  push:
-    branches:
-      - main
+  workflow_dispatch:
 
 permissions:
   contents: write
