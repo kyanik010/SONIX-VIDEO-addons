@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0 (2026-12-21)
+
+
+### Features
+
+* initialize Sonix Video Importer workspace structure ([0e66d39](https://github.com/kyanik010/SONIX-VIDEO-addons/commit/0e66d390b3e586f21f858acdde3e8e88caabd426))
+
 ## [1.2.0](https://github.com/qwertyuiop8899/tvvoo/compare/v1.1.25...v1.2.0) (2026-10-22)
 
 
