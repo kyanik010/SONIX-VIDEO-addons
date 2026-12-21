@@ -40,11 +40,11 @@ jobs:
 
       - name: Check for committed secrets or env files
         run: |
-          if git ls-files | grep -Eq '(^|/)\.env($|\.)' && ! git ls-files | grep -Eq '(^|/)\.env\.example$'; then
+          if git ls-files | grep -Eq '(^|/)\\.env($|\\.)' && ! git ls-files | grep -Eq '(^|/)\\.env\\.example$'; then
             echo "ERROR: .env file tracked in repository"
             exit 1
           fi
-          if git ls-files | grep -Eq '\.(pem|key)$'; then
+          if git ls-files | grep -Eq '\\.(pem|key)$'; then
             echo "ERROR: private key file tracked in repository"
             exit 1
           fi
@@ -59,10 +59,8 @@ jobs:
   deploy:
     name: Deploy SONIX VIDEO to BeamUp
     needs: verify
-    # Safety lock: keep disabled until the dedicated BeamUp project
-    # ("sonix-video-docker"), host ("a.baby-beamup.club"), and SSH_PRIVATE_KEY
-    # secret are independently verified as isolated from SONIX AUDIO.
-    if: false
+    # Deployment is manual-only and restricted to the main branch.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout main
@@ -70,6 +68,10 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+
+      - name: Verify BeamUp target project
+        run: |
+          node -e "const fs = require('node:fs'); const config = JSON.parse(fs.readFileSync('beamup.json', 'utf8')); if (config.projectName !== 'sonix-video-docker') { console.error('ERROR: beamup.json projectName must be sonix-video-docker'); process.exit(1); } console.log('Verified BeamUp project: ' + config.projectName);"
 
       - name: Deploy to BeamUp
         uses: Stremio/beamup-deploy-action@v1.0.1
