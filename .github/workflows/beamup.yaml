@@ -1,0 +1,48 @@
+name: Deploy SONIX VIDEO to BeamUp
+on:
+  push:
+    branches: [ sonix-rebrand ]
+  workflow_dispatch:
+
+jobs:
+  verify:
+    name: Verify video addon build and tests (no deployment)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: sonix-rebrand
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: TypeScript build
+        run: npm run build
+      - name: Node/Express tests
+        run: npm test
+
+  deploy:
+    # Safety lock: this branch still points at the shared audio project
+    # BeamUp project. Do not deploy video over the live audio addon.
+    # Re-enable only after a distinct video BeamUp project is provisioned
+    # and its projectName/host/secrets are explicitly verified.
+    if: false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: sonix-rebrand
+          fetch-depth: 0
+
+      - name: Deploy to BeamUp
+        uses: Stremio/beamup-deploy-action@v1.0.1
+        with:
+          ssh_private_key: ${{ secrets.SSH_PRIVATE_KEY }}
+          username_github: "kyanik010"
+          beamup_host: "a.baby-beamup.club"
+          project_name: "sonix-video-docker"
